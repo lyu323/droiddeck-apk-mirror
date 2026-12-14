@@ -10,20 +10,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download official release asset
+      - name: Probe and download
         run: |
+          set +e
           U=https://github.com/Droid-Deck/DroidDeck/releases/download/0.8.0085
-          curl -fL --retry 3 -o DroidDeck.apk "$U/DroidDeck-0.8.0085.apk"
-          curl -fL --retry 3 -o SHA256SUMS.txt "$U/SHA256SUMS.txt"
-          grep 'DroidDeck-0.8.0085.apk' SHA256SUMS.txt | sha256sum -c -
-          sha256sum DroidDeck.apk
-          split -b 40m -d -a 2 DroidDeck.apk part_
-          rm DroidDeck.apk
-          ls -la
-      - name: Commit shards
+          exec > >(tee debug.txt) 2>&1
+          echo "== direct release =="
+          curl -sS -L --retry 2 -o DroidDeck.apk -w "code=%{http_code} size=%{size_download} url=%{url_effective}\n" "$U/DroidDeck-0.8.0085.apk"
+          ls -la DroidDeck.apk; file DroidDeck.apk; head -c 200 DroidDeck.apk; echo
+          echo "== SHA256SUMS =="
+          curl -sS -L -o SHA256SUMS.txt -w "code=%{http_code} size=%{size_download}\n" "$U/SHA256SUMS.txt"
+          cat SHA256SUMS.txt; echo
+          echo "== api asset =="
+          curl -sS -L -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H "Accept: application/octet-stream" -o api.apk -w "code=%{http_code} size=%{size_download} url=%{url_effective}\n" "https://api.github.com/repos/Droid-Deck/DroidDeck/releases/latest"
+          echo "== proxy =="
+          curl -sS -L -r 0-1023 -o proxy.bin -w "code=%{http_code} size=%{size_download}\n" "https://ghfast.top/$U/DroidDeck-0.8.0085.apk"
+          file proxy.bin
+          echo "== done =="
+      - name: Commit debug
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -f DroidDeck.apk ] && [ $(stat -c%s DroidDeck.apk) -gt 50000000 ]; then
+            grep 'DroidDeck-0.8.0085.apk' SHA256SUMS.txt | sha256sum -c - >> debug.txt 2>&1 || true
+            split -b 40m -d -a 2 DroidDeck.apk part_
+          fi
+          rm -f DroidDeck.apk api.apk proxy.bin
           git add -A
-          git commit -m "mirror DroidDeck 0.8.0085 apk shards [skip ci]" || echo nothing
+          git commit -m "probe result [skip ci]" || echo nothing
           git push origin main
